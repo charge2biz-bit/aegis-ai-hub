@@ -7,7 +7,28 @@ on:
     branches: [ main ]
 
 jobs:
+  changes:
+    name: CI scope
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.scope.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: 変更判定のテスト
+        run: python3 -m unittest discover -s .github/scripts -v
+      - name: ビルド対象の変更を判定
+        id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: python3 .github/scripts/ci_scope.py
+
   lint:
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
     name: lint
     runs-on: ubuntu-latest
     steps:
@@ -25,7 +46,8 @@ jobs:
   build:
     name: build
     runs-on: ubuntu-latest
-    needs: lint
+    needs: [changes, lint]
+    if: needs.changes.outputs.build == 'true'
     steps:
       - uses: actions/checkout@v4
       - name: Set up Node.js
@@ -41,7 +63,8 @@ jobs:
   test:
     name: test
     runs-on: ubuntu-latest
-    needs: lint
+    needs: [changes, lint]
+    if: needs.changes.outputs.build == 'true'
     steps:
       - uses: actions/checkout@v4
       - name: Set up Node.js
@@ -57,3 +80,22 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: Test (E2E)
         run: npm run test:e2e -- --project=chromium
+
+  result:
+    name: CI result
+    needs: [changes, lint, build, test]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: 判定と検査の成否を確認
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          results = json.loads(os.environ['RESULTS'])
+          if results['changes']['result'] != 'success':
+              raise SystemExit('変更判定が失敗')
+          if any(job['result'] not in {'success', 'skipped'} for job in results.values()):
+              raise SystemExit('検査が失敗またはキャンセル')
+          PY
