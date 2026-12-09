@@ -62,7 +62,8 @@ jobs:
 
   test:
     name: test
-    runs-on: ubuntu-latest
+    # Playwright 1.59 は ubuntu-latest の 26.04 に未対応。ブラウザ検査だけ対応OSに固定する。
+    runs-on: ubuntu-24.04
     needs: [changes, lint]
     if: needs.changes.outputs.build == 'true'
     steps:
